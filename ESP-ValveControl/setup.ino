@@ -14,6 +14,8 @@
  *  - First issue
  */
 
+#include  "ESP-ValveControl.h"
+
 /** @brief  Reads one char array from ini File (in LittleFS)
  *  @param  char *path         Filename (must start with "/")
  *  @param  char *identifier   Identifier of string (e.g. "dTemp = ") - must match including the spaces!
@@ -195,14 +197,15 @@ int setup_GetFloat (const char *path, const char *identifier, float *result)
 
 } // setup_GetFloat ()
 
-
 /** @brief  Reads setup data from ini File ovc.ini (in LittleFS)
  *  @return int  error
 */
 int setup_ReadINI (const char *path)
 {
-  int error = 0;
-  int ivalue;
+  int     error = 0;
+  int     ivalue;
+  char    szDevID[8*3 + 1];
+  char    identifier[16];
 
   if (!error) error = setup_GetCstring(path, "SSID", ssid, sizeof(ssid));
   if (!error) error = setup_GetCstring(path, "PSK",  psk, sizeof(psk));
@@ -219,8 +222,40 @@ int setup_ReadINI (const char *path)
   if (!error) error = setup_GetCstring(path, "VZ2",  alias2, sizeof(alias2));
   if (!error) error = setup_GetCstring(path, "VZ3",  alias3, sizeof(alias3));
   if (!error) error = setup_GetCstring(path, "VZ4",  alias4, sizeof(alias4));
-  
-  if (!error) error = setup_GetFloat(path, "dTemp",  &dTemp);
+
+  error = 0;
+  /* read all (5) DS18B20 sensor identifiers and calibration values from INI file.
+     Overwrite the sensor structure, only when the sensor is connected, else skip to next entry. */
+  for (int k = 0; k < 5; k++) // read all sensor IDs
+  { 
+    char *p = szDevID;
+    char buf[32];
+    int   n;
+    DeviceAddress addr;
+    sprintf(identifier, "DS%1d", k);
+
+    error = setup_GetCstring(path, identifier, szDevID, sizeof(szDevID));
+    for (int i = 0; !error && (i < 8); i++)
+    {
+        if ((*(p+2) == '-') || (*(p+2) == '\0')) // separator or end-of-string are fine
+        {
+          if (1 != sscanf(p, "%hhX", &addr[i])) error = -1; // not hhX format
+          p += 3; // proceed to next ascii value
+        }
+        else error = -2;  // invalid format of devID
+    }
+    if (!error)   // ID from INI file overrides ID from enumeration
+    { 
+      for (int i = 0; i < 8; i++) sensor[k].devID[i] = addr[i];
+    }
+  } // for k = 0 .. 5
+
+  /* read all temperature adjust values to the struct */
+  for (int k = 0; k < 5; k++)    // read all sensor adjust values
+  {
+    sprintf(identifier, "adj%1d", k);
+    if (!error) error = setup_GetFloat(path, identifier, &sensor[k].adj);
+  } // for
 
   return(error);
 

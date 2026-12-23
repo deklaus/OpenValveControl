@@ -20,11 +20,14 @@
  *  https://arduino-esp8266.readthedocs.io/en/latest/filesystem.html
  */
 
+// *** includes
+#include  "ESP-ValveControl.h"
+
 // *** data type, constant and macro definitions
 // *** global variables
 // *** private variables
-// *** public function bodies
 
+// *** public function bodies
 
 /** @brief  Sends Intel Hex-File to PIC Bootloader
  *  @param  char *path  Filename (must start with "/" and end with .hex)
@@ -218,24 +221,58 @@ void webUI_home ()
  */
 void webUI_info ()
 {
-  char  buf[128];
-  String htmlPage;
-  htmlPage.reserve(128);  // prevent ram fragmentation
+  bool pretty = true;
+  String id[5];
+  StaticJsonDocument<768> doc;  // size for serializing 
 
-  rssi = WiFi.RSSI();     // read WiFi signal strength
+  doc["ESP"] = ESPversion;
+  doc["PIC"] = PICversion;
+  doc["SSID"] = ssid;
+  doc["RSSI"] = WiFi.RSSI();
+  doc["VBsum"] = vbemf_sum[1];
 
-  htmlPage = F(
-    "{ \n"
-    "\"ESP\": \"" );  htmlPage += ESPversion;   htmlPage += F("\",\n"
-    "\"PIC\": \"" );  htmlPage += PICversion;   htmlPage += F("\",\n"
-    "\"SSID\": \"");  htmlPage += ssid;         htmlPage += F("\",\n"
-    "\"dTemp\": \""); htmlPage += dTemp;        htmlPage += F("\",\n"
-    "\"RSSI\": \"");  htmlPage += rssi;         htmlPage += F(" dBm\",\n" // no comma at end
-    "\"VBsum\": \""); htmlPage += vbemf_sum[1]; htmlPage += F("\"\n" // no comma at end
-    "}\n");
+  if (server.hasArg("x")) 
+  {
+    // format devID[]: 00-11-22-33-44-55-66-77
+    for (int i = 0; i < 5; i++)
+    {
+      for (int j = 0; j < 8; j++) 
+      {
+        char buf[4];
+        sprintf(buf, "%02X-", sensor[i].devID[j]);
+        id[i] += buf;
+      }
+      id[i].remove(id[i].length() - 1);   // delete last '-'
+    }  
+
+    JsonObject DS0 = doc.createNestedObject("DS0");
+      DS0["temp"]   = String(sensor[0].temp, 2);
+      DS0["adj"]    = String(sensor[0].adj, 2);
+      DS0["devID"]  = id[0];
+    JsonObject DS1 = doc.createNestedObject("DS1");
+      DS1["temp"]   = String(sensor[1].temp, 2);
+      DS1["adj"]    = String(sensor[1].adj, 2);
+      DS1["devID"]  = id[1];
+    JsonObject DS2 = doc.createNestedObject("DS2");
+      DS2["temp"]   = String(sensor[2].temp, 2);
+      DS2["adj"]    = String(sensor[2].adj, 2);
+      DS2["devID"]  = id[2];
+    JsonObject DS3 = doc.createNestedObject("DS3");
+      DS3["temp"]   = String(sensor[3].temp, 2);
+      DS3["adj"]    = String(sensor[3].adj, 2);
+      DS3["devID"]  = id[3];
+    JsonObject DS4 = doc.createNestedObject("DS4");
+      DS4["temp"]   = String(sensor[4].temp, 2);
+      DS4["adj"]    = String(sensor[4].adj, 2);
+      DS4["devID"]  = id[4];
+  } // if arg 'x'
+
+  // format JSON as needed (pretty or without whitespace)
+  if (pretty) serializeJsonPretty(doc, jStatus, sizeof(jStatus));
+  else        serializeJson(doc, jStatus, sizeof(jStatus));
 
   //server.sendHeader("Access-Control-Allow-Origin","*"); 
-  server.send(200, "text/plain", htmlPage);
+  server.send(200, "text/plain", jStatus);
 
   flags.version = 1;      // update PIC firmware version (next loop)
 

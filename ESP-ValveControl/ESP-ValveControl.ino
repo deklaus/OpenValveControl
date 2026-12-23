@@ -20,7 +20,7 @@
  *
  *  \b IDE: <c> Arduino IDE 2.2.1 &rarr; <c> esptool.py v3.0 \n
  *  \b Device: \n
- *     - <c> LOLIN(WEMOS) D1  mini (clone) </c> (current state)
+ *     - <c> LOLIN(WEMOS) D1  mini (clone) </c> (current state) [Important: The D0–D10 constants are only defined for NodeMCU/Wemos boards.]
  *     - <c> <b> WEMOS D1 mini ESP32 <\b></c>   (optional) \n
  *  \b Libs: \n
  *     - <c> ESP8266WiFi              Version 1.0     path: ~/.arduino15/packages/esp8266/hardware/esp8266/3.1.2/libraries/ESP8266WiFi </c>
@@ -39,6 +39,18 @@
  *  Doxygen:    https://www.doxygen.nl/manual/docblocks.html \n
  * 
  * Change Log:
+ * 2026-129-21 v0.91
+ * - Added temperature sensors for each valve zone. Additionally to the flow temperature sensor you may add up to 
+ *   four DS18B20 1-wire sensors to measure the Return Temperature (RT) of each channel. The values are published within
+ *   the "onewSENSOR sensor[]" struct as sensor[0..4].{"temp", "adj", "devID" }. To assign a sensor e.g. to valve zone 2, 
+ *   simply specify its devID in the INI file as: "RT2 = 01-02-03-04-05-06-07-08".
+ * - The sensor data struct can be viewed with the GET command "info" and the additional parameter x (eXtended), 
+ *   e.g.: http://192.168.2.166/info?x
+ * - DS0.temp ist identical to the flow temperature "tempC". "tempC" is still shown in GET command 
+ *   "status" for compatibility.
+ *   The Valve Zones got a new item "Temp", which is temperature associated with the corresponding 1-wire sensor[i].
+ * - To display the return temperatures, Web-UI "index.html" version 0.91 and above is required.
+ *   
  * 2024-09-24 v0.9
  * - Added new command: EEwrite EEwrite:<uint16 addr,uint16 data>
  *   This command allows to change PIC EEPROM, p.e. VBSUM_1pct @EEPROM addr = 2. 
@@ -79,7 +91,8 @@
  * 2023-11-02 v0.2
  * - Added reading of DS18B20 and added temperature in webUI_status and webUI_info.
  *
- * @todo - poor handling of refset[] (maybe by PIC?). 
+ * @todo - Neue Sensoren werden nicht angezeigt, stattdessen der erste doppelt - möglicherweise wegen sortierung der id?
+ *       - poor handling of refset[] (maybe by PIC?). 
  *       - home drive sometimes doesn't reset position.
  */
 
@@ -91,67 +104,15 @@
 //#include <WiFiClient.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include <DallasTemperature.h>
 
-// *** function prototypes
-extern int    cmd2pic (void);
-extern void   create_jStatus (char *dest, int len, bool pretty);
-
-extern void   DS18B20_init (void);
-extern float  DS18B20_TempC (uint8_t index);
-
-extern int    fw_download (char *rec);
-
-extern void   webUI_bootload (void);
-extern void   webUI_eewrite (void);
-extern void   webUI_home (void);
-extern void   webUI_info (void);
-extern void   webUI_move (void);
-extern void   webUI_notFound (void);
-//extern void   webUI_root (void);
-extern void   webUI_save (void);
-extern void   webUI_status (void);
-
-extern void   OLED_init (void);
-extern void   OLED_show (unsigned row, char *s);
-extern void   OLED_update_status (void);
-
-extern void   setupFS ();
-
-extern int    setup_GetCstring (const char *path, const char *identifier, char *result, int Nmax);
-extern int    setup_GetInt (const char *path, const char *identifier, int *result);
-extern int    setup_GetFloat (const char *path, const char *identifier, float *result);
-extern int    setup_ReadINI (const char *path);
-extern int    setup_WriteCstring (const char *path, const char *identifier, char *s);
-
-// *** private function prototypes
-extern void   getPIClogdata (void);
-extern void   getPICversion (void);
+#include  "ESP-ValveControl.h"
 
 // *** data type, constant and macro definitions
-//#define DEBUG_OUTPUT_DS1820   1   /* enable serial monitor: status DS18B20 */
-//#define DEBUG_OUTPUT_STATUS   1   /* enable serial monitor: status read from PIC */
-//#define DEBUG_OUTPUT_WIFI     1   /* enable serial monitor: WIFI status after connect */
-//#define DEBUG_OUTPUT_INI      1   /* enable serial monitor: INI file functions */
-//#define DEBUG_MQTT_PUBLISH    1   /* enable serial monitor: MQTT publish */
-
 #define numVZ   4             // no. of available Valve Zones / motors
 
 #define CYCLE_TIME    500   /* cycle time of main loop */
 #define MAX_ACK_TIME  500   /* timeout in milliseconds for command acknowledge from PIC */
-
-// bitfields are not really the optimum - a boolean flag_move, flag_home, ... might be the better choice!?
-struct FLAGS  //!<   flags to start tasks within loop()
-{
-  uint8_t move     :1;  //!< 0 exec move
-  uint8_t home     :1;  //!< 1 exec home
-  uint8_t status   :1;  //!< 2 exec status
-  uint8_t save     :1;  //!< 3 exec save
-  uint8_t bootload :1;  //!< 4 update PIC firmware
-  uint8_t version  :1;  //!< 5 update PIC version
-  uint8_t logdata  :1;  //!< 6 reads log data from PIC
-  uint8_t eewrite  :1;  //!< 7 write to PIC EEPROM
-  uint8_t          :1;  //!< 8 
-}; 
 
 /* uint16_t status word (read from PIC)
  * Bit definitions/macros are more safe than structs, when using different compilers)
@@ -197,8 +158,6 @@ enum Errs {     /* ALL PIC errnos are negative, ESP errors are positive  */
     E_DATA_RANGE           = 10,     // (EEPROM write) data out of range
 };
 
-
-
 /** LIBRARY INSTANCES */
 
 /** Webserver
@@ -215,7 +174,7 @@ PubSubClient  MQTTclient(espClient);
 
 /** Global variables
  *  =============== */
-char  ESPversion[32] = "v0.9";   // Version of ESP-Firmware
+char  ESPversion[32] = "v0.91";  // Version of ESP-Firmware
 char  PICversion[32] = "NN";     // Version of PIC-Firmware
 
 // WiFi credentials: Initial values are used for access point!
@@ -232,23 +191,33 @@ char  mqtt_host[64] = "";   // IP address of mqtt host (broker)
 char  mqtt_prefix[64] = ""; // prefix (p.e. "OVC-1")
 char  mqtt_token[64] = "";  // token for publish (p.e. "OVC-1/tempC" etc.)
 
-char  jStatus[512];         // set big enough to hold the "beautyfied" JSON status!
+char  jStatus[768];        // set big enough to hold the "beautyfied" JSON status!
 unsigned long mqttLastConnect = millis();
 unsigned long mqttLastPub = millis();
 unsigned long mqttCurrentTime;
 unsigned long mqttPeriod = 900000;  // default: 15 minutes
 
+// valve zones
 char  alias1[8];    // aliases for "VZ1" to "VZ4"
 char  alias2[8];
 char  alias3[8];
 char  alias4[8];
+
+onewSENSOR sensor[] = 
+{
+  { DEVICE_DISCONNECTED_C, 0.0, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} },  // sensor for flow temperature (FT)
+  { DEVICE_DISCONNECTED_C, 0.0, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} },  // sensor for VZ1 return temp. (RT1)
+  { DEVICE_DISCONNECTED_C, 0.0, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} },  // sensor for VZ2 return temp. (RT2)
+  { DEVICE_DISCONNECTED_C, 0.0, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} },  // sensor for VZ3 return temp. (RT3)
+  { DEVICE_DISCONNECTED_C, 0.0, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} }   // sensor for VZ4 return temp. (RT4)
+};
 
 // Vars sourced by PIC µC
 uint16_t  status;         // status word from PIC
 int16_t   PICerrno = 0;   // errno returned from PIC (cmd2pic)
 float     mAmps = 0.0;    // actual current [mA]
 float     tempC = 0.0;    // temperature in Celsius (DS18B20)
-float     dTemp = 0.0;    // temperature adjust (ovc.ini)
+//float     dTemp = 0.0;    // temperature adjust (ovc.ini) - obsolete, replaced by dT0..dT4 (read into struct onewSensor.adj)
 int       position[numVZ + 1] = {-1, 0, 65, 36, 100 };        // actual VZ positions (index 0 is dummy)
 bool      refset[numVZ + 1];                                  // home position set?
 int       vbemf_sum[numVZ + 1];
@@ -595,7 +564,7 @@ void loop ()
 #endif
 
     /* read temperature sensor (index 0), usually the heating flow temperature.  */
-    tempC = DS18B20_TempC(0) + dTemp;
+    tempC = DS18B20_TempC(0);
 
     /* update OLED position display */
     OLED_update_status();
@@ -652,19 +621,20 @@ void loop ()
  *  by the webUI (/status) or published to the MQTT server.
  *  jStatus has the following JSON structure:
  *  { 
- *  "mAmps": "0.1",
- *  "tempC": "24.4",
- *  "VZ1": { "Position": 10, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0 },
- *  "VZ2": { "Position": 20, "Set_Pos": 0, "Ref_Set": 0, "max_mA": 50.0 },
- *  "VZ3": { "Position": 30, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0 },
- *  "VZ4": { "Position": 40, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0 }
+ *  "mAmps": "0.1",   // actual motor current
+ *  "tempC": "24.4",  // flow temperature (Dallas temperature Sensor DS0)
+ *  "VZ1": { "Position": 10, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0, "Temp": 21.3 },
+ *  "VZ2": { "Position": 20, "Set_Pos": 0, "Ref_Set": 0, "max_mA": 50.0, "Temp": 21.3 },
+ *  "VZ3": { "Position": 30, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0, "Temp": 21.3 },
+ *  "VZ4": { "Position": 40, "Set_Pos": 0, "Ref_Set": 1, "max_mA": 50.0, "Temp": 21.3 },
  *  }
  *  @param  char *dest[len]  Result char array with minimum size len
  *  @note Adjust <capacity> when changes are required (see https://arduinojson.org/v6/assistant/).
 */
 void create_jStatus (char *dest, int len, bool pretty)
 {
-  StaticJsonDocument<384> doc;  // recommended size for serializing 
+  char szID[32];
+  StaticJsonDocument<768> doc;  // size for serializing 
 
   doc["mAmps"] = round(mAmps * 10) / 10.0;
   doc["tempC"] = round(tempC * 10) / 10.0;
@@ -676,24 +646,28 @@ void create_jStatus (char *dest, int len, bool pretty)
   VZ1["Set_Pos"] = set_pos[1];
   VZ1["Ref_Set"] = refset[1] ? 1 : 0;
   VZ1["max_mA"] = max_mA[1];
+  VZ1["Temp"] = String(sensor[1].temp, 1);
 
   JsonObject VZ2 = doc.createNestedObject("VZ2");
   VZ2["Position"] = position[2];
   VZ2["Set_Pos"] = set_pos[2];
   VZ2["Ref_Set"] = refset[2] ? 1 : 0;
   VZ2["max_mA"] = max_mA[2];
+  VZ2["Temp"] = String(sensor[2].temp, 1);
 
   JsonObject VZ3 = doc.createNestedObject("VZ3");
   VZ3["Position"] = position[3];
   VZ3["Set_Pos"] = set_pos[3];
   VZ3["Ref_Set"] = refset[3] ? 1 : 0;
   VZ3["max_mA"] = max_mA[3];
+  VZ3["Temp"] = String(sensor[3].temp, 1);
 
   JsonObject VZ4 = doc.createNestedObject("VZ4");
   VZ4["Position"] = position[4];
   VZ4["Set_Pos"] = set_pos[4];
   VZ4["Ref_Set"] = refset[4] ? 1 : 0;
   VZ4["max_mA"] = max_mA[4];
+  VZ4["Temp"] = String(sensor[4].temp, 1);
 
   if (pretty) serializeJsonPretty(doc, dest, len);
   else        serializeJson(doc, dest, len);

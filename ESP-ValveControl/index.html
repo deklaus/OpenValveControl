@@ -11,10 +11,13 @@
 <script>
  'use strict';
  
- let version = 'v0.9';					// version of this Web UI
- let position = [-1, 0, 56, 36, 100];   // initial positions (javascript)
- let set_pos = [-1, 0, 65, 36, 100 ];   // valve set_positions
- let max_mA = [0.0, 41.0, 42.0, 43.0, 44.0 ];   // motor current limits [mA]  
+ let version = 'v0.91'; // version of this Web UI
+ let position = [-1, 0, 15, 36, 100]; // initial positions (javascript)
+ let set_pos = [-1, 0, 65, 36, 100 ]; // valve set_positions
+ let return_temp = [0.0, 11.0, 12.0, 13.0, 14.0 ]; // return temperature
+ let max_mA = [0.0, 41.0, 42.0, 43.0, 44.0 ]; // motor current limits [mA]  
+ let temperature = [ -127.0, -127.0, -127.0, -127.0, -127.0 ]; // flow temp, return temp 1..4 [°C]
+
 
  function get_vz() {   // returns the 'value' of the selected checkbox: [1..4]
    let inputs = document.getElementsByName('vz');
@@ -32,13 +35,18 @@
    let radios = document.getElementsByName('vz'); 
    let color = radios[sel-1].checked ? '#9f6' : '#494'; 
    let id = 'vz'+ sel.toString(10);   // bgcolor has to be set, even when position == set_pos
+
    document.querySelector(id).innerText = position[sel].toString(10) + ' %'; 
    id = 'VZ'+ sel.toString(10);   // hbar (width)
    let elem = document.getElementById(id); 
    elem.setAttribute('style', 'width:' + position[sel].toString(10) + '%;background-color:' + color + ';'); 
+
+   // update return temperature of VZ[sel]
+   if (temperature[sel] > -127.0) elem.textContent = temperature[sel] + ' °C';
+   else elem.textContent = "";	// no sensor data available
  }
 
- function update_allpos() {	  // update all valve positions
+ function update_allpos() {	  // update all valve positions and temperatures
    for (let i = 1; i <= 4; i++) {
      update_pos(i);
    }	
@@ -115,10 +123,18 @@
      document.querySelector('mAmps').innerText = data.mAmps;
      let tempC = data.tempC.valueOf(); 
      document.querySelector('tempC').innerText = tempC; 
+
+	 temperature[0] = tempC; 
+	 temperature[1] = data.VZ1.Temp; 
+	 temperature[2] = data.VZ2.Temp; 
+	 temperature[3] = data.VZ3.Temp; 
+	 temperature[4] = data.VZ4.Temp; 
+
      position[1] = data.VZ1.Position; 
      position[2] = data.VZ2.Position; 
      position[3] = data.VZ3.Position; 
      position[4] = data.VZ4.Position; 
+
      for (let i = 1; i <= 4; i++) {
        if (position[i] < 0 || position[i] > 100) position[i] = 50; 
      } 
@@ -214,13 +230,16 @@
  .hbar {
    height:20px; 
    display: flex;
-   align-items: center;
+   align-items: center; /* vertical */
    background-color:#999;
    margin-top: 0.5em;
    padding: 0.1em;
    -webkit-transition-duration:0.2s;
    transition-duration:0.2s;
-   cursor:pointer;		
+   cursor:pointer;
+   white-space:nowrap;
+   justify-content:left; /* horizontal */
+   color:#f84;
  }
  .btn, input[type=submit] {
    border:0;
@@ -282,7 +301,7 @@
    <h2 id='header1'>OpenValveControl</h2>
    <table style='width:100%; text-align:left;'>
      <tr>
-       <td style='width:25%; padding-left:10px;'><b>Temp:</b></td>
+       <td style='width:25%; padding-left:10px;'><b>Vorlauf:</b></td>
        <td style='width:25%;'><tempC>0.0</tempC> °C</td>
        <td style='width:25%; padding-left:10px;'><b>Imot:</b></td>
        <td><mAmps>0.0</mAmps> mA</td>
@@ -293,22 +312,22 @@
    <div class='table'>
      <div class='tr'>
        <div class='td1'><input type='radio' name='vz' id='radio1' value='1' onclick='VZselected(1)' checked> <label for='radio1'>VZ1</label></div>
-       <div class='td2'><div class='hbar' id='VZ1' style='width:50%;'></div></div>
+       <div class='td2'><div class='hbar' id='VZ1' style='width:50%;'>1 °C</div></div>
        <div class='td3'><vz1>50 %</vz1></div>
      </div>
      <div class='tr'>
        <div class='td1'><input type='radio' name='vz' id='radio2' value='2' onclick='VZselected(2)'> <label for='radio2'>VZ2</label></div>
-       <div class='td2'><div class='hbar' id='VZ2'; style='width:50%;'></div></div>
-       <div class='td3'><vz2>50 %</vz2></div>
+       <div class='td2'><div class='hbar' id='VZ2'; style='width:50%;'>2 °C</div></div>
+       <div class='td3'><vz2>25 %</vz2></div>
      </div>	
      <div class='tr'>
        <div class='td1'><input type='radio' name='vz' id='radio3' value='3' onclick='VZselected(3)'> <label for='radio3'>VZ3</label></div>
-       <div class='td2'><div class='hbar' id='VZ3'; style='width:50%;'></div></div>
+       <div class='td2'><div class='hbar' id='VZ3'; style='width:50%;'>3 °C</div></div>
        <div class='td3'><vz3>50 %</vz3></div>
      </div>
      <div class='tr'>
        <div class='td1'><input type='radio' name='vz' id='radio4' value='4' onclick='VZselected(4)'> <label for='radio4'>VZ4</label></div>
-       <div class='td2'><div class='hbar' id='VZ4'; style='width:50%;'></div></div>
+       <div class='td2'><div class='hbar' id='VZ4'; style='width:50%;'>4 °C</div></div>
        <div class='td3'><vz4>50 %</vz4></div>
      </div>
    </div>
@@ -349,11 +368,14 @@
      }
      document.querySelector('mAmps').innerText = '0.0';
      document.querySelector('tempC').innerText = '0.0';
-	 setInterval(f_status, 2000); 
+	 setInterval(f_status, 1500); 
      f_status();
      f_info();
    </script> 
 
+   <script> 
+	 update_allpos();
+   </script> 
   
    <div style='text-align:right;font-size:10px;'>
      <hr/>
