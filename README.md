@@ -31,7 +31,8 @@ to the community as an OpenSource project.
 - [x] Connect up to 4 motorized, 3 V floor heating valve actuators (like HmIP VdMOT and similars)
 - [x] OLED Display (visualization of valve positions, motor current, temperature and status)
 - [x] WiFi-Interface (visualization, command execution and status requests using GET, POST, JSON)
-- [x] Supports DS18B20 (heating flow temperature)
+- [x] Supports DS18B20 (heating flow temperature) <br>
+plus up to 4 DS18B20 to monitor the return temperature of each valve zone (ESP v0.91+)
 - [x] Filesystem support on ESP <br>
 (upload web-UI "/index.html", setting data "/ovc.ini" and custom labels "/customize.js")
 - [x] Access point (until local WiFi has been configured)
